@@ -98,7 +98,7 @@ const FIELD_SIZE: Record<FieldType, [number, number]> = {
 export function PageOverlay({ page, vp, items, ctx }: { page: number; vp: PageViewport; items: OverlayItem[]; ctx: OverlayContext }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<{ ax: number; ay: number; bx: number; by: number } | null>(null);
-  const drag = useRef<{ mode: 'create' | 'move' | 'resize'; id?: string; ax: number; ay: number; orig?: OverlayItem } | null>(null);
+  const drag = useRef<{ mode: 'create' | 'move' | 'resize'; id?: string; ax: number; ay: number; orig?: OverlayItem; moved?: boolean; wasOpen?: boolean } | null>(null);
 
   const local = (e: { clientX: number; clientY: number }) => {
     const b = hostRef.current!.getBoundingClientRect();
@@ -125,6 +125,13 @@ export function PageOverlay({ page, vp, items, ctx }: { page: number; vp: PageVi
     const [x, y] = local(e);
     if (d.mode === 'create') setDraft({ ax: d.ax, ay: d.ay, bx: x, by: y });
     else if (d.orig && d.id) {
+      // Ignore tiny jitters so a click on a note still counts as a click, not a drag.
+      if (!d.moved) {
+        if (Math.abs(x - d.ax) < 4 && Math.abs(y - d.ay) < 4) return;
+        d.moved = true;
+        // Dragging a note moves only its icon; its comment popup stays closed.
+        if (d.orig.kind === 'note' && ctx.editingId === d.id) ctx.setEditing(null);
+      }
       const [px0, py0] = vp.convertToPdfPoint(d.ax, d.ay);
       const [px1, py1] = vp.convertToPdfPoint(x, y);
       const dx = px1 - px0;
@@ -158,7 +165,11 @@ export function PageOverlay({ page, vp, items, ctx }: { page: number; vp: PageVi
     const d = drag.current;
     drag.current = null;
     if (!d) return;
-    if (d.mode !== 'create') return;
+    if (d.mode !== 'create') {
+      // A plain click on a note (no drag) opens or closes its comment popup.
+      if (d.mode === 'move' && !d.moved && d.orig?.kind === 'note') ctx.setEditing(d.wasOpen ? null : d.id!);
+      return;
+    }
     const dr = draft;
     setDraft(null);
     if (!dr || !ctx.tool) return;
@@ -333,9 +344,9 @@ export function PageOverlay({ page, vp, items, ctx }: { page: number; vp: PageVi
     if (ctx.passive || e.button !== 0) return;
     e.stopPropagation();
     ctx.select(it.id);
-    if (ctx.editingId === it.id && mode === 'move') return;
+    if (ctx.editingId === it.id && mode === 'move' && it.kind !== 'note') return;
     const [x, y] = local(e);
-    drag.current = { mode, id: it.id, ax: x, ay: y, orig: structuredClone(it) };
+    drag.current = { mode, id: it.id, ax: x, ay: y, orig: structuredClone(it), wasOpen: ctx.editingId === it.id };
     hostRef.current!.setPointerCapture(e.pointerId);
   };
 
@@ -397,7 +408,7 @@ function ItemView({ it, vp, ctx, onDrag }: { it: OverlayItem; vp: PageViewport; 
   const common = {
     className: `ov-item ov-${it.kind} ${sel ? 'selected' : ''}`,
     onPointerDown: (e: RPointerEvent) => onDrag(e, it, 'move'),
-    onDoubleClick: () => (it.kind === 'text' || it.kind === 'note' || it.kind === 'field') && ctx.setEditing(it.id),
+    onDoubleClick: () => (it.kind === 'text' || it.kind === 'field') && ctx.setEditing(it.id),
     title: it.kind === 'redact' ? 'Redaction mark (applied when you choose Apply redactions)' : undefined,
   };
   const handle = sel && !['line', 'arrow', 'measure', 'note', 'highlight', 'underline', 'strikeout', 'squiggly'].includes(it.kind) && <div className="ov-handle" onPointerDown={(e) => onDrag(e, it, 'resize')} />;
@@ -467,7 +478,7 @@ function ItemView({ it, vp, ctx, onDrag }: { it: OverlayItem; vp: PageViewport; 
             <path d="M2 3h16v11H8l-4 4v-4H2z" fill={it.color ?? '#ffd84a'} stroke="#444" strokeWidth="1" />
             <path d="M5 7h10M5 10h7" stroke="#444" strokeWidth="1" />
           </svg>
-          {(sel || editing) && (
+          {editing && (
             <div className="ov-note-pop" onPointerDown={(e) => e.stopPropagation()}>
               <div className="ov-note-head">
                 {it.author || 'Note'}
@@ -475,7 +486,7 @@ function ItemView({ it, vp, ctx, onDrag }: { it: OverlayItem; vp: PageViewport; 
                   ×
                 </button>
               </div>
-              <textarea autoFocus={editing} value={it.text ?? ''} placeholder="Type your comment…" onChange={(e) => ctx.update(it.id, { text: e.target.value })} />
+              <textarea autoFocus={editing} value={it.text ?? ''} placeholder="Type your comment…" onKeyDown={(e) => e.key === 'Escape' && ctx.setEditing(null)} onChange={(e) => ctx.update(it.id, { text: e.target.value })} />
             </div>
           )}
         </div>
