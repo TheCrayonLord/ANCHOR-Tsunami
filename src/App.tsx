@@ -1874,7 +1874,7 @@ export default function App() {
                     page={page}
                     goTo={goTo}
                     items={items}
-                    selectItem={(id) => { setSelectedId(id); setTool('select'); }}
+                    selectItem={(id) => { setSelectedId(id); if (items.find((i) => i.id === id)?.kind === 'note') setEditingId(id); setTool('select'); }}
                     onSaveOutline={(tree) => commit('Edit bookmarks', (b) => ops.setOutline(b, tree))}
                     onAddAttachment={attachFlow}
                     onDownload={(d, n) => tools.download(d, n, 'application/octet-stream')}
